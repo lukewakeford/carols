@@ -25,6 +25,11 @@
     let midiRetryTimer = null;
     let midiAccessRequest = null;
     let midiFormSongId = null;
+    let midiClockTimer = null;
+    let midiClockOutput = null;
+    let midiClockBpm = null;
+    let midiClockSongId = null;
+    let midiClockNextTick = 0;
     let pendingImport = null;
     let editingSongId = null;
     let deletingSongId = null;
@@ -83,12 +88,39 @@
       }
       return {
         version: 2,
-        songs,
+        songs: songs.map((song) => ({ ...song, midi: normalizeMidiConfig(song.midi) })),
         stageMode: true,
         midiChannel: Number.isInteger(parsed.midiChannel) && parsed.midiChannel >= 1 && parsed.midiChannel <= 16 ? parsed.midiChannel : 1,
         callSheetFontSize: Number.isInteger(parsed.callSheetFontSize) &&
           parsed.callSheetFontSize >= 14 && parsed.callSheetFontSize <= 28 ? parsed.callSheetFontSize : 16
       };
+    }
+
+    function normalizeMidiConfig(config) {
+      if (config == null) return { tempoMode: "morningstar", messages: [] };
+      if (typeof config !== "object" || Array.isArray(config)) throw new Error("Invalid MIDI settings.");
+      const tempoMode = config.tempoMode ?? "morningstar";
+      if (!["morningstar", "clock"].includes(tempoMode)) throw new Error("Invalid MIDI tempo mode.");
+      const isMidiValue = (value) => Number.isInteger(value) && value >= 0 && value <= 127;
+      let messages;
+      if (config.messages !== undefined) {
+        if (!Array.isArray(config.messages) || !config.messages.every((message) =>
+          message && ["pc", "cc"].includes(message.type) && isMidiValue(message.number) &&
+          (message.type !== "cc" || isMidiValue(message.value))
+        )) throw new Error("Invalid MIDI message list.");
+        messages = config.messages.map((message) => message.type === "pc"
+          ? { type: "pc", number: message.number }
+          : { type: "cc", number: message.number, value: message.value });
+      } else {
+        if ((config.program != null && !isMidiValue(config.program)) ||
+            (config.cc != null && !isMidiValue(config.cc)) ||
+            (config.ccValue != null && !isMidiValue(config.ccValue)) ||
+            ((config.cc == null) !== (config.ccValue == null))) throw new Error("Invalid MIDI values.");
+        messages = [];
+        if (config.program != null) messages.push({ type: "pc", number: config.program });
+        if (config.cc != null) messages.push({ type: "cc", number: config.cc, value: config.ccValue });
+      }
+      return { tempoMode, messages };
     }
 
     function loadState() {
@@ -670,6 +702,7 @@
         state.songs = previousSongs;
         return;
       }
+      if (midiClockSongId === deletingSongId) stopMidiClock();
       if (selectedCallSheetId === deletingSongId) {
         selectedCallSheetId = state.songs[0]?.id ?? null;
         editingCallSheetSection = null;
@@ -1023,6 +1056,7 @@
         }
       }
       select.value = midiOutputId;
+      if (!isMidiConnected()) stopMidiClock();
       updateMidiIndicator();
       if (!isMidiConnected() && rememberedMidiDevice) {
         setMidiStatus("MIDI disconnected. Waiting for the saved output.");
@@ -1093,6 +1127,7 @@
 
     async function selectMidiOutput(id) {
       clearTimeout(midiRetryTimer);
+      stopMidiClock();
       midiOutputId = id;
       const output = midiAccess?.outputs.get(id);
       rememberedMidiDevice = output ? {
@@ -1111,39 +1146,81 @@
     }
 
     function updateMidiForm(song) {
-      const config = song.midi || {};
-      document.getElementById("midiProgram").value = config.program ?? "";
-      document.getElementById("midiCC").value = config.cc ?? "";
-      document.getElementById("midiCCValue").value = config.ccValue ?? "";
       document.getElementById("midiBpm").value = song.bpm;
+      const config = normalizeMidiConfig(song.midi);
+      document.getElementById("midiTempoMode").value = config.tempoMode;
+      document.getElementById("midiTempoHelp").textContent = config.tempoMode === "clock"
+        ? "24 pulses/beat; no Start/Stop transport. Timing is browser-dependent. Keep app visible; Send now restarts."
+        : "CC 5 = floor(BPM / 128), then CC 6 = BPM % 128.";
+      document.getElementById("stopMidiClockBtn").classList.toggle("hidden", config.tempoMode !== "clock");
+      document.getElementById("stopMidiClockBtn").disabled = midiClockOutput === null;
+      document.getElementById("midiMessages").innerHTML = config.messages.map((message, index) => `
+        <div class="midi-message-row">
+          <label class="text-xs font-semibold">${message.type === "pc" ? "PC" : "CC"}
+            <input type="number" min="0" max="127" required value="${message.number}"
+              aria-label="${message.type.toUpperCase()} number for message ${index + 1}"
+              onchange="editMidiMessage(${index}, 'number', this)"
+              class="block w-20 rounded-lg border px-2 text-base surface-subtle" />
+          </label>
+          ${message.type === "cc" ? `<label class="text-xs font-semibold">Value
+            <input type="number" min="0" max="127" required value="${message.value}"
+              aria-label="CC value for message ${index + 1}" onchange="editMidiMessage(${index}, 'value', this)"
+              class="block w-20 rounded-lg border px-2 text-base surface-subtle" />
+          </label>` : ""}
+          <button type="button" onclick="removeMidiMessage(${index})" aria-label="Remove message ${index + 1}"
+            class="min-h-[44px] min-w-[44px] rounded-lg text-rose-400">&times;</button>
+        </div>
+      `).join("") || `<p class="text-sm text-muted-custom">No PC/CC messages.</p>`;
     }
 
-    function saveMidiSettings(event) {
-      event.preventDefault();
-      const form = event.currentTarget;
-      if (!form.reportValidity()) return;
-      const optionalNumber = (id) => {
-        const value = document.getElementById(id).value;
-        return value === "" ? null : Number(value);
-      };
-      const config = {
-        program: optionalNumber("midiProgram"),
-        cc: optionalNumber("midiCC"),
-        ccValue: optionalNumber("midiCCValue")
-      };
-      if ((config.cc === null) !== (config.ccValue === null)) {
-        setMidiStatus("Enter both a CC number and value, or leave both blank.");
-        return;
-      }
+    function saveMidiConfig(config, render = true) {
       const song = state.songs.find((s) => s.id === selectedCallSheetId);
       const previousMidi = song.midi;
       song.midi = config;
-      if (saveState()) {
-        setMidiStatus("MIDI settings saved on this device. Choose a song or use Send now.");
-      } else {
+      const saved = saveState();
+      if (!saved) {
         song.midi = previousMidi;
         setMidiStatus("MIDI settings not saved. Keep this page open and try again.");
+      } else {
+        setMidiStatus("MIDI saved.");
       }
+      if (render) updateMidiForm(song);
+      return saved;
+    }
+
+    function setMidiTempoMode(mode) {
+      const song = state.songs.find((s) => s.id === selectedCallSheetId);
+      const config = normalizeMidiConfig(song.midi);
+      config.tempoMode = mode;
+      if (saveMidiConfig(config)) sendSongMidi(song, true);
+    }
+
+    function addMidiMessage(type) {
+      const song = state.songs.find((s) => s.id === selectedCallSheetId);
+      const config = normalizeMidiConfig(song.midi);
+      config.messages.push(type === "pc" ? { type, number: 0 } : { type, number: 0, value: 0 });
+      if (saveMidiConfig(config)) {
+        document.querySelector("#midiMessages .midi-message-row:last-child input").focus();
+      }
+    }
+
+    function editMidiMessage(index, field, input) {
+      const song = state.songs.find((s) => s.id === selectedCallSheetId);
+      if (!input.reportValidity()) {
+        setMidiStatus("Enter a whole MIDI value from 0 to 127.");
+        input.value = normalizeMidiConfig(song.midi).messages[index][field];
+        return;
+      }
+      const config = normalizeMidiConfig(song.midi);
+      config.messages[index][field] = Number(input.value);
+      if (!saveMidiConfig(config, false)) input.value = normalizeMidiConfig(song.midi).messages[index][field];
+    }
+
+    function removeMidiMessage(index) {
+      const song = state.songs.find((s) => s.id === selectedCallSheetId);
+      const config = normalizeMidiConfig(song.midi);
+      config.messages.splice(index, 1);
+      saveMidiConfig(config);
     }
 
     function sendCurrentSongMidi() {
@@ -1152,9 +1229,10 @@
     }
 
     function sendSongMidi(song, tempoOnly = false) {
-      const config = song.midi || {};
+      const config = normalizeMidiConfig(song.midi);
       const output = midiAccess?.outputs.get(midiOutputId);
       if (!isMidiConnected()) {
+        stopMidiClock();
         const message = `MIDI not sent for ${song.title}: connect and select an output.`;
         setMidiStatus(message);
         showToast(message);
@@ -1162,18 +1240,86 @@
       }
       try {
         const channel = (state.midiChannel || 1) - 1;
-        if (!tempoOnly && config.program != null) output.send([0xC0 | channel, config.program]);
-        if (!tempoOnly && config.cc != null) output.send([0xB0 | channel, config.cc, config.ccValue]);
-        output.send([0xB0 | channel, 5, Math.floor(song.bpm / 128)]);
-        output.send([0xB0 | channel, 6, song.bpm % 128]);
+        if (config.tempoMode !== "clock" || midiClockOutput !== output || midiClockSongId !== song.id) stopMidiClock();
+        if (!tempoOnly) {
+          for (const message of config.messages) {
+            output.send(message.type === "pc"
+              ? [0xC0 | channel, message.number]
+              : [0xB0 | channel, message.number, message.value]);
+          }
+        }
+        if (config.tempoMode === "clock") startMidiClock(song, output);
+        else {
+          output.send([0xB0 | channel, 5, Math.floor(song.bpm / 128)]);
+          output.send([0xB0 | channel, 6, song.bpm % 128]);
+        }
         setMidiStatus(`MIDI sent for ${song.title} to ${output.name || "selected output"}.`);
       } catch (error) {
+        stopMidiClock();
         console.error("MIDI send failed:", error);
         const message = `MIDI send failed for ${song.title}: ${error.message}`;
         setMidiStatus(message);
         showToast(message);
       }
     }
+
+    function stopMidiClock() {
+      clearTimeout(midiClockTimer);
+      if (midiClockOutput && typeof midiClockOutput.clear === "function") {
+        try {
+          midiClockOutput.clear();
+        } catch (error) {
+          console.error("Could not clear queued MIDI clock:", error);
+          setMidiStatus(`Could not clear MIDI clock: ${error.message}`);
+        }
+      }
+      midiClockTimer = null;
+      midiClockOutput = null;
+      midiClockSongId = null;
+      document.getElementById("stopMidiClockBtn").disabled = true;
+    }
+
+    function startMidiClock(song, output) {
+      if (document.hidden) throw new Error("Keep the app visible to send MIDI Clock.");
+      midiClockBpm = song.bpm;
+      if (midiClockOutput === output && midiClockSongId === song.id) return;
+      midiClockOutput = output;
+      midiClockSongId = song.id;
+      midiClockNextTick = performance.now();
+      document.getElementById("stopMidiClockBtn").disabled = false;
+      midiClockTimer = setTimeout(scheduleMidiClock, 0);
+    }
+
+    function scheduleMidiClock() {
+      if (!midiClockOutput) return;
+      try {
+        if (!isMidiConnected() || midiAccess.outputs.get(midiOutputId) !== midiClockOutput) {
+          throw new Error("MIDI output disconnected.");
+        }
+        const now = performance.now();
+        const interval = 60000 / (midiClockBpm * 24);
+        // Skip missed ticks rather than emitting a burst after a stalled page.
+        if (midiClockNextTick < now - interval) midiClockNextTick = now;
+        while (midiClockNextTick < now + 30) {
+          midiClockOutput.send([0xF8], midiClockNextTick);
+          midiClockNextTick += interval;
+        }
+        midiClockTimer = setTimeout(scheduleMidiClock, 10);
+      } catch (error) {
+        console.error("MIDI clock failed:", error);
+        stopMidiClock();
+        setMidiStatus(`MIDI clock stopped: ${error.message}`);
+        showToast("MIDI clock stopped. Check the connection.");
+      }
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && midiClockOutput) {
+        stopMidiClock();
+        setMidiStatus("Clock stopped while app hidden. Use Send now to restart.");
+      }
+    });
+    window.addEventListener("pagehide", stopMidiClock);
 
     function addCallSheetSection() {
       const song = state.songs.find((s) => s.id === selectedCallSheetId);

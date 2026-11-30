@@ -57,7 +57,7 @@
           "items": { "$ref": "#/$defs/section" }
         },
         "midi": {
-          "description": "Optional per-song MIDI program change and controller message. Tempo is always sent from the song's bpm using Morningstar CC 5 = floor(bpm / 128), then CC 6 = bpm % 128 on midiChannel; this is not MIDI Clock. Output-device selection is local to the browser and excluded from backups.",
+          "description": "Per-song tempo format and ordered PC/CC messages. Uses the song's bpm and the shared midiChannel. Output-device selection is local to the browser and excluded from backups.",
           "oneOf": [
             { "type": "null" },
             { "$ref": "#/$defs/midi" }
@@ -81,16 +81,47 @@
     "midi": {
       "type": "object",
       "properties": {
-        "program": { "type": ["integer", "null"], "minimum": 0, "maximum": 127 },
-        "cc": { "type": ["integer", "null"], "minimum": 0, "maximum": 127 },
-        "ccValue": { "type": ["integer", "null"], "minimum": 0, "maximum": 127 }
+        "tempoMode": {
+          "enum": ["morningstar", "clock"],
+          "description": "Defaults to morningstar: CC 5 = floor(bpm / 128), then CC 6 = bpm % 128. clock sends continuous MIDI Clock (24 pulses per quarter note), without transport Start/Stop; it stops when the app is hidden and requires Send now or song selection to restart. Browser timing is best-effort."
+        },
+        "messages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/midiMessage" },
+          "description": "Sent in array order on song selection or Send now, not on BPM edits. Takes precedence over legacy program/cc/ccValue fields."
+        },
+        "program": { "type": ["integer", "null"], "minimum": 0, "maximum": 127, "description": "Legacy single-PC format; prefer messages." },
+        "cc": { "type": ["integer", "null"], "minimum": 0, "maximum": 127, "description": "Legacy single-CC format; prefer messages." },
+        "ccValue": { "type": ["integer", "null"], "minimum": 0, "maximum": 127, "description": "Legacy CC value; prefer messages." }
       },
       "anyOf": [
+        { "required": ["messages"] },
         { "not": { "anyOf": [{ "required": ["cc"] }, { "required": ["ccValue"] }] } },
         { "required": ["cc", "ccValue"], "properties": { "cc": { "type": "null" }, "ccValue": { "type": "null" } } },
         { "required": ["cc", "ccValue"], "properties": { "cc": { "type": "integer" }, "ccValue": { "type": "integer" } } }
       ],
-      "description": "Use raw MIDI values 0–127. Set both cc and ccValue together, or leave both null/absent."
+      "description": "Use raw MIDI values 0–127. Existing single-PC/CC backups are converted to a message list on import."
+    },
+    "midiMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "number"],
+          "properties": {
+            "type": { "const": "pc" },
+            "number": { "type": "integer", "minimum": 0, "maximum": 127 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "number", "value"],
+          "properties": {
+            "type": { "const": "cc" },
+            "number": { "type": "integer", "minimum": 0, "maximum": 127 },
+            "value": { "type": "integer", "minimum": 0, "maximum": 127 }
+          }
+        }
+      ]
     }
   },
   "examples": [
@@ -108,7 +139,7 @@
           "status": "Rough Edges",
           "notes": "",
           "sections": [],
-          "midi": null
+          "midi": { "tempoMode": "morningstar", "messages": [] }
         }
       ],
       "midiChannel": 1,

@@ -160,37 +160,44 @@
         <div id="midiDrawer" class="control-panel hidden w-full">
           <button type="button" class="panel-close" onclick="closeConfigPanel('midiDrawer')" aria-label="Close MIDI settings">&times;</button>
           <div class="mb-2 text-sm font-bold uppercase tracking-wider text-muted-custom">MIDI</div>
-          <div class="mb-3 flex flex-wrap items-end gap-3">
-            <button type="button" onclick="connectMidi()" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-bold surface-subtle">Connect MIDI</button>
-            <label class="text-sm font-semibold">Output
-              <select id="midiOutput" onchange="selectMidiOutput(this.value)" class="block min-h-[44px] max-w-full rounded-xl border px-3 surface-subtle">
-                <option value="">Select output</option>
-              </select>
-            </label>
-            <label class="text-sm font-semibold">Channel
-              <input id="midiChannel" type="number" min="1" max="16" value="1" onchange="saveMidiChannel(this)" class="block min-h-[44px] w-20 rounded-xl border px-3 surface-subtle" />
-            </label>
+          <div class="midi-columns">
+            <section class="space-y-2" aria-labelledby="midiConnectionTitle">
+              <h3 id="midiConnectionTitle" class="font-bold">Connection</h3>
+              <button type="button" onclick="connectMidi()" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-bold surface-subtle">Connect MIDI</button>
+              <label class="block text-sm font-semibold">Output
+                <select id="midiOutput" onchange="selectMidiOutput(this.value)" class="block w-full rounded-xl border px-2 surface-subtle">
+                  <option value="">Select output</option>
+                </select>
+              </label>
+              <label class="block text-sm font-semibold">Channel
+                <input id="midiChannel" type="number" min="1" max="16" value="1" onchange="saveMidiChannel(this)" class="block w-20 rounded-xl border px-2 surface-subtle" />
+              </label>
+            </section>
+            <section class="space-y-2" aria-labelledby="midiTempoTitle">
+              <h3 id="midiTempoTitle" class="font-bold">Tempo</h3>
+              <label class="block text-sm font-semibold">BPM
+                <input id="midiBpm" type="number" min="1" max="511" required onchange="updateSongBpm(selectedCallSheetId, this)" class="block w-28 rounded-xl border px-2 surface-subtle" />
+              </label>
+              <label class="block text-sm font-semibold">Send as
+                <select id="midiTempoMode" onchange="setMidiTempoMode(this.value)" class="block w-full rounded-xl border px-2 surface-subtle">
+                  <option value="morningstar">Morningstar BPM</option>
+                  <option value="clock">MIDI Clock</option>
+                </select>
+              </label>
+              <p id="midiTempoHelp" class="text-xs text-muted-custom"></p>
+              <button id="stopMidiClockBtn" type="button" onclick="stopMidiClock(); setMidiStatus('Clock stopped. Use Send now to restart.')" class="hidden min-h-[44px] rounded-xl border px-3 py-2 text-sm font-semibold surface-subtle disabled:opacity-30">Stop clock</button>
+            </section>
+            <section class="space-y-2" aria-labelledby="midiMessagesTitle">
+              <h3 id="midiMessagesTitle" class="font-bold">PC / CC messages</h3>
+              <div id="midiMessages" class="space-y-2"></div>
+              <div class="flex flex-wrap gap-2">
+                <button type="button" onclick="addMidiMessage('pc')" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-semibold surface-subtle">+ PC</button>
+                <button type="button" onclick="addMidiMessage('cc')" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-semibold surface-subtle">+ CC</button>
+                <button type="button" onclick="sendCurrentSongMidi()" class="min-h-[44px] rounded-xl bg-sky-600 px-3 py-2 text-sm font-bold text-white">Send now</button>
+              </div>
+              <p class="text-xs text-muted-custom">Autosaved. Sent in list order on song selection or Send now. Raw values 0–127.</p>
+            </section>
           </div>
-          <form id="midiSongForm" onsubmit="saveMidiSettings(event)">
-            <div class="flex flex-wrap items-end gap-3">
-              <label class="text-sm font-semibold">BPM
-                <input id="midiBpm" type="number" min="1" max="511" required onchange="updateSongBpm(selectedCallSheetId, this)" class="block min-h-[44px] w-28 rounded-xl border px-3 surface-subtle" />
-              </label>
-              <label class="text-sm font-semibold">PC
-                <input id="midiProgram" type="number" min="0" max="127" placeholder="Off" class="block min-h-[44px] w-28 rounded-xl border px-3 surface-subtle" />
-              </label>
-              <label class="text-sm font-semibold">CC
-                <input id="midiCC" type="number" min="0" max="127" placeholder="Off" class="block min-h-[44px] w-28 rounded-xl border px-3 surface-subtle" />
-              </label>
-              <label class="text-sm font-semibold">Value
-                <input id="midiCCValue" type="number" min="0" max="127" placeholder="Value" class="block min-h-[44px] w-28 rounded-xl border px-3 surface-subtle" />
-              </label>
-              <button type="submit" class="min-h-[44px] rounded-xl bg-sky-600 px-3 py-2 text-sm font-bold text-white">Save</button>
-              <button type="button" onclick="sendCurrentSongMidi()" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-bold surface-subtle">Send now</button>
-            </div>
-            <p class="mt-2 text-sm text-muted-custom">BPM autosaves; save PC/CC before sending. Song selection sends PC/CC and BPM; BPM edits send tempo only.</p>
-            <p class="mt-2 text-sm text-muted-custom">Tempo uses Morningstar CC 5 = floor(BPM / 128), then CC 6 = BPM % 128 on the selected channel—not MIDI Clock. Other controllers must support this mapping.</p>
-          </form>
           <p class="midi-status mt-2 text-sm text-muted-custom" role="status">MIDI not connected.</p>
         </div>
       </div>
