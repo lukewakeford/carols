@@ -28,23 +28,8 @@
   <!-- Main Content Container -->
   <main id="mainContent" class="mx-auto max-w-6xl px-3 pt-3.5 sm:px-5">
     <div id="trackerControls" class="mb-3 flex flex-wrap items-start gap-3">
-      <div id="midiSetup" class="control-panel hidden">
-        <div class="mb-2 text-sm font-bold uppercase tracking-wider text-muted-custom">MIDI device</div>
-        <p class="mb-3 text-sm text-muted-custom">Connect your BLE adapter in MIDIWeb/iPadOS first.</p>
-        <div class="flex flex-wrap items-end gap-3">
-          <button type="button" onclick="connectMidi()" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-bold surface-subtle">Connect MIDI</button>
-          <label class="text-sm font-semibold">Output
-            <select id="midiOutput" onchange="selectMidiOutput(this.value)" class="block min-h-[44px] rounded-xl border px-3 surface-subtle">
-              <option value="">Select output</option>
-            </select>
-          </label>
-          <label class="text-sm font-semibold">Channel
-            <input id="midiChannel" type="number" min="1" max="16" value="1" onchange="saveMidiChannel(this)" class="block min-h-[44px] w-20 rounded-xl border px-3 surface-subtle" />
-          </label>
-        </div>
-        <p class="midi-status mt-2 text-sm text-muted-custom" role="status">MIDI not connected.</p>
-      </div>
       <div id="dataPanel" class="control-panel hidden">
+        <button type="button" class="panel-close" onclick="closeConfigPanel('dataPanel')" aria-label="Close backup and restore">&times;</button>
         <div class="mb-2 text-sm font-bold uppercase tracking-wider text-muted-custom">Backup and restore</div>
         <p class="mb-3 text-sm text-muted-custom">Export a backup from the old bookmark, then import it here. Import replaces this app's saved data. Export a backup here first if you need to keep it.</p>
         <div class="flex flex-wrap items-center gap-3">
@@ -68,6 +53,7 @@
           class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-semibold text-muted-custom hover:border-sky-500 disabled:opacity-30 surface-subtle">Reorder songs</button>
       </div>
       <div id="songEditor" class="control-panel hidden w-full">
+        <button type="button" class="panel-close" onclick="closeSongEditor()" aria-label="Close song editor">&times;</button>
         <h2 id="songEditorTitle" class="mb-3 text-base font-bold">Add song</h2>
         <form onsubmit="saveSong(event)" class="space-y-3">
           <label class="block text-sm font-semibold">Title
@@ -90,13 +76,15 @@
         </form>
       </div>
       <div id="deleteSongPanel" class="control-panel hidden">
+        <button type="button" class="panel-close" onclick="cancelDeleteSong()" aria-label="Cancel song deletion">&times;</button>
         <p id="deleteSongMessage" class="mb-2 text-sm"></p>
         <div class="flex gap-2">
           <button type="button" onclick="deleteSong()" class="min-h-[44px] rounded-xl border border-rose-400 px-3 py-2 text-sm font-bold text-rose-400">Delete song</button>
           <button type="button" onclick="cancelDeleteSong()" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-bold surface-subtle">Cancel</button>
         </div>
       </div>
-      <div id="songReorderPanel" class="hidden rounded-2xl border p-4 surface-card shadow-sm">
+      <div id="songReorderPanel" class="config-panel hidden rounded-2xl border p-4 surface-card shadow-sm">
+        <button type="button" class="panel-close" onclick="toggleSongReordering()" aria-label="Close song reordering">&times;</button>
         <p class="mb-3 text-sm text-muted-custom">Songs are shown in set order, not status order. Drag a handle onto another song or choose a position. Changes save automatically.</p>
         <div id="songReorderList" class="grid gap-2"></div>
       </div>
@@ -160,6 +148,7 @@
     <div class="mx-auto max-w-6xl space-y-3.5 px-3 sm:px-5">
       <div id="callSheetControls" class="flex flex-wrap items-start gap-3">
       <div id="fontSizeDrawer" class="control-panel hidden">
+        <button type="button" class="panel-close" onclick="closeConfigPanel('fontSizeDrawer')" aria-label="Close text size settings">&times;</button>
         <label for="callSheetFontSize" class="mb-2 block text-sm font-bold uppercase tracking-wider text-muted-custom">Call-sheet text size</label>
         <div class="flex flex-wrap items-center gap-3">
           <button type="button" onclick="setCallSheetFontSize((state.callSheetFontSize || 16) - 2)" aria-label="Decrease call-sheet text size" class="min-h-[44px] min-w-[44px] rounded-xl border p-2 text-base font-bold surface-subtle">A-</button>
@@ -169,7 +158,19 @@
         </div>
       </div>
         <div id="midiDrawer" class="control-panel hidden w-full">
-          <div class="mb-2 text-sm font-bold uppercase tracking-wider text-muted-custom">Song MIDI</div>
+          <button type="button" class="panel-close" onclick="closeConfigPanel('midiDrawer')" aria-label="Close MIDI settings">&times;</button>
+          <div class="mb-2 text-sm font-bold uppercase tracking-wider text-muted-custom">MIDI</div>
+          <div class="mb-3 flex flex-wrap items-end gap-3">
+            <button type="button" onclick="connectMidi()" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-bold surface-subtle">Connect MIDI</button>
+            <label class="text-sm font-semibold">Output
+              <select id="midiOutput" onchange="selectMidiOutput(this.value)" class="block min-h-[44px] max-w-full rounded-xl border px-3 surface-subtle">
+                <option value="">Select output</option>
+              </select>
+            </label>
+            <label class="text-sm font-semibold">Channel
+              <input id="midiChannel" type="number" min="1" max="16" value="1" onchange="saveMidiChannel(this)" class="block min-h-[44px] w-20 rounded-xl border px-3 surface-subtle" />
+            </label>
+          </div>
           <form id="midiSongForm" onsubmit="saveMidiSettings(event)">
             <div class="flex flex-wrap items-end gap-3">
               <label class="text-sm font-semibold">BPM
@@ -187,7 +188,8 @@
               <button type="submit" class="min-h-[44px] rounded-xl bg-sky-600 px-3 py-2 text-sm font-bold text-white">Save</button>
               <button type="button" onclick="sendCurrentSongMidi()" class="min-h-[44px] rounded-xl border px-3 py-2 text-sm font-bold surface-subtle">Send now</button>
             </div>
-            <p class="mt-2 text-sm text-muted-custom">BPM saves automatically. Save PC/CC before sending. Device setup is on the setlist.</p>
+            <p class="mt-2 text-sm text-muted-custom">BPM autosaves; save PC/CC before sending. Song selection sends PC/CC and BPM; BPM edits send tempo only.</p>
+            <p class="mt-2 text-sm text-muted-custom">Tempo uses Morningstar CC 5 = floor(BPM / 128), then CC 6 = BPM % 128 on the selected channel—not MIDI Clock. Other controllers must support this mapping.</p>
           </form>
           <p class="midi-status mt-2 text-sm text-muted-custom" role="status">MIDI not connected.</p>
         </div>
@@ -200,8 +202,9 @@
     </div>
   </section>
 
-  <!-- Shared metronome panel moves into the active view's inline controls. -->
+  <!-- Metronome panel is placed in the call-sheet controls on startup. -->
   <section id="metronomeDrawer" class="control-panel hidden">
+    <button type="button" class="panel-close" onclick="closeConfigPanel('metronomeDrawer')" aria-label="Close metronome">&times;</button>
     <div class="mb-2 text-sm font-bold uppercase tracking-wider text-muted-custom">Metronome</div>
     <div>
       <div class="flex flex-wrap items-center justify-between gap-4">

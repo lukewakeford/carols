@@ -57,7 +57,7 @@
           "items": { "$ref": "#/$defs/section" }
         },
         "midi": {
-          "description": "Optional per-song MIDI program change and controller message. MIDI BPM is taken from the song's bpm.",
+          "description": "Optional per-song MIDI program change and controller message. Tempo is always sent from the song's bpm using Morningstar CC 5 = floor(bpm / 128), then CC 6 = bpm % 128 on midiChannel; this is not MIDI Clock. Output-device selection is local to the browser and excluded from backups.",
           "oneOf": [
             { "type": "null" },
             { "$ref": "#/$defs/midi" }

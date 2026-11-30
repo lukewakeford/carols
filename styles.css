@@ -38,6 +38,36 @@
       align-items: center;
     }
 
+    .header-title-row.has-midi {
+      grid-template-columns: 168px minmax(0, 1fr) 168px;
+    }
+
+    @media (max-width: 640px) {
+      .header-title-row.has-midi {
+        grid-template-columns: 44px minmax(0, 1fr) 168px;
+      }
+    }
+
+    .app-header .midi-connected { color: #4ade80; border-color: #4ade80; }
+    .app-header .midi-disconnected { color: #fb7185; border-color: #fb7185; }
+
+    .control-panel,
+    .config-panel {
+      position: relative;
+      padding-top: 3.5rem;
+    }
+
+    .panel-close {
+      position: absolute;
+      top: 0.25rem;
+      right: 0.25rem;
+      min-width: 44px;
+      min-height: 44px;
+      font-size: 1.5rem;
+      line-height: 1;
+      border-radius: 0.5rem;
+    }
+
     .app-header .call-sheet-nav-button,
     .app-header .song-picker-button {
       min-height: 76px;
@@ -69,7 +99,7 @@
       max-width: 100%;
       border: 1px solid var(--border-subtle);
       border-radius: 1rem;
-      padding: 0.75rem;
+      padding: 3.5rem 0.75rem 0.75rem;
       background-color: var(--bg-card);
     }
 

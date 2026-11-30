@@ -1,6 +1,7 @@
 
 
     const STORAGE_KEY = "chichester_carols_guitar_hub_v1";
+    const MIDI_DEVICE_KEY = `${STORAGE_KEY}_midi_device`;
 
     // =========================================================================
     // 2. APPLICATION STATE & PERSISTENCE
@@ -19,6 +20,10 @@
     let midiDrawerOpen = false;
     let midiAccess = null;
     let midiOutputId = "";
+    let rememberedMidiDevice = loadMidiDevice();
+    let midiOpening = null;
+    let midiRetryTimer = null;
+    let midiAccessRequest = null;
     let midiFormSongId = null;
     let pendingImport = null;
     let editingSongId = null;
@@ -282,14 +287,12 @@
           </button>
           <div id="${settingsId}Menu" class="${settingsMenuOpen ? "" : "hidden "}absolute right-0 top-full z-40 mt-2 max-h-[60vh] w-64 max-w-[90vw] overflow-y-auto rounded-2xl border p-1.5 shadow-xl surface-card">
             ${isCallSheet ? `
-              <button type="button" onclick="runHeaderSetting('songMidi')" class="${menuItemClass}" aria-expanded="${midiDrawerOpen}">${headerIcon("midi")} Song MIDI</button>
               <button type="button" onclick="runHeaderSetting('fontSize')" class="${menuItemClass}" aria-expanded="${fontSizeDrawerOpen}">${headerIcon("fontSize")} Text size</button>
               <button type="button" onclick="runHeaderSetting('cues')" class="${menuItemClass}" aria-pressed="${showPhraseCues}">${headerIcon("cues")} ${escapeHtml(cuesText)}</button>
             ` : `
               <button type="button" onclick="runHeaderSetting('data')" class="${menuItemClass}" aria-expanded="${!document.getElementById("dataPanel").classList.contains("hidden")}">${headerIcon("data")} Backup and restore</button>
-              <button type="button" onclick="runHeaderSetting('midiSetup')" class="${menuItemClass}" aria-expanded="${!document.getElementById("midiSetup").classList.contains("hidden")}">${headerIcon("midi")} MIDI device setup</button>
             `}
-            <button type="button" onclick="runHeaderSetting('click')" class="${menuItemClass}" aria-expanded="${!document.getElementById("metronomeDrawer").classList.contains("hidden")}">${headerIcon("click")} Metronome</button>
+            ${isCallSheet ? `<button type="button" onclick="runHeaderSetting('click')" class="${menuItemClass}" aria-expanded="${!document.getElementById("metronomeDrawer").classList.contains("hidden")}">${headerIcon("click")} Metronome</button>` : ""}
             ${isCallSheet ? "" : `<button type="button" onclick="window.location.reload()" class="${menuItemClass}">${headerIcon("refresh")} Refresh app</button>`}
           </div>
         </div>`;
@@ -399,10 +402,14 @@
 
       return `
         <div class="flex flex-col gap-2">
-          <div class="header-title-row">
+          <div class="header-title-row${isCallSheet ? " has-midi" : ""}">
             <div aria-hidden="true"></div>
             ${titleHtml}
             <div class="flex items-center justify-end gap-2">
+              ${isCallSheet ? `<button id="callSheetMidiBtn" type="button" onclick="toggleMidiDrawer()"
+                class="${btnBaseClass} ${isMidiConnected() ? "midi-connected" : "midi-disconnected"}"
+                title="MIDI: ${isMidiConnected() ? "connected" : "disconnected"}" aria-label="MIDI settings: ${isMidiConnected() ? "connected" : "disconnected"}"
+                aria-controls="midiDrawer" aria-expanded="${midiDrawerOpen}">${headerIcon("midi")}</button>` : ""}
               ${settingsMenu}
               ${viewButton}
             </div>
@@ -445,11 +452,9 @@
 
     function runHeaderSetting(setting) {
       settingsMenuOpen = false;
-      if (setting === "songMidi") midiDrawerOpen = !midiDrawerOpen;
-      else if (setting === "fontSize") fontSizeDrawerOpen = !fontSizeDrawerOpen;
+      if (setting === "fontSize") fontSizeDrawerOpen = !fontSizeDrawerOpen;
       else if (setting === "cues") showPhraseCues = !showPhraseCues;
       else if (setting === "data") toggleDataPanel();
-      else if (setting === "midiSetup") toggleMidiSetup();
       else if (setting === "click") toggleMetronomeDrawer();
 
       if (activeTab === "callSheets") {
@@ -463,6 +468,25 @@
         renderActiveHeader();
       }
       document.getElementById(activeTab === "callSheets" ? "callSheetSettingsBtn" : "trackerSettingsBtn").focus();
+    }
+
+    function toggleMidiDrawer() {
+      midiDrawerOpen = !midiDrawerOpen;
+      settingsMenuOpen = false;
+      songPickerOpen = false;
+      document.getElementById("midiDrawer").classList.toggle("hidden", !midiDrawerOpen);
+      renderActiveHeader();
+      document.getElementById("callSheetMidiBtn").focus();
+    }
+
+    function closeConfigPanel(id) {
+      if (id === "midiDrawer") midiDrawerOpen = false;
+      if (id === "fontSizeDrawer") fontSizeDrawerOpen = false;
+      document.getElementById(id).classList.add("hidden");
+      renderActiveHeader();
+      const buttonId = id === "midiDrawer" ? "callSheetMidiBtn"
+        : activeTab === "callSheets" ? "callSheetSettingsBtn" : "trackerSettingsBtn";
+      document.getElementById(buttonId)?.focus();
     }
 
     function escapeHtml(value) {
@@ -816,13 +840,6 @@
                 </label>
                 ${song.secondaryBpm ? `<div class="text-xs text-muted-custom">Alternate: ${song.secondaryBpm} BPM</div>` : ""}
                 <div class="mt-0.5 text-xs text-muted-custom">${escapeHtml(song.meter)}</div>
-                <button
-                  type="button"
-                  onclick="loadBpmToClickForSong(${song.id})"
-                  class="mt-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold text-muted-custom hover:border-sky-500 hover:text-sky-500 surface-subtle"
-                >
-                  Set Click
-                </button>
               </td>
 
               <!-- Status Selector -->
@@ -952,9 +969,32 @@
       });
     }
 
-    function toggleMidiSetup() {
-      document.getElementById("midiSetup").classList.toggle("hidden");
-      renderTrackerHeader();
+    function loadMidiDevice() {
+      try {
+        const device = JSON.parse(localStorage.getItem(MIDI_DEVICE_KEY) || "null");
+        if (device === null) return null;
+        if (typeof device.id !== "string" || typeof device.name !== "string" ||
+            typeof device.manufacturer !== "string") throw new Error("Invalid MIDI device preference.");
+        return device;
+      } catch (error) {
+        console.error("Could not load MIDI device preference:", error);
+        return null;
+      }
+    }
+
+    function isMidiConnected() {
+      const output = midiAccess?.outputs.get(midiOutputId);
+      return output?.state === "connected" && output.connection === "open";
+    }
+
+    function updateMidiIndicator() {
+      const button = document.getElementById("callSheetMidiBtn");
+      if (!button) return;
+      const connected = isMidiConnected();
+      button.classList.toggle("midi-connected", connected);
+      button.classList.toggle("midi-disconnected", !connected);
+      button.title = `MIDI: ${connected ? "connected" : "disconnected"}`;
+      button.setAttribute("aria-label", `MIDI settings: ${connected ? "connected" : "disconnected"}`);
     }
 
     function saveMidiChannel(input) {
@@ -982,11 +1022,44 @@
           select.add(new Option(output.name || "Unnamed MIDI output", output.id));
         }
       }
-      if (midiOutputId && midiAccess.outputs.get(midiOutputId)?.state !== "connected") {
-        midiOutputId = "";
-        setMidiStatus("MIDI output disconnected. Select an available output.");
-      }
       select.value = midiOutputId;
+      updateMidiIndicator();
+      if (!isMidiConnected() && rememberedMidiDevice) {
+        setMidiStatus("MIDI disconnected. Waiting for the saved output.");
+        void reconnectMidiOutput();
+      }
+    }
+
+    async function reconnectMidiOutput() {
+      if (!midiAccess || !rememberedMidiDevice || midiOpening === rememberedMidiDevice || isMidiConnected()) return;
+      clearTimeout(midiRetryTimer);
+      const device = rememberedMidiDevice;
+      const outputs = [...midiAccess.outputs.values()].filter((output) => output.state === "connected");
+      let output = outputs.find((port) => port.id === device.id);
+      if (!output && device.name) {
+        const matches = outputs.filter((port) => port.name === device.name && (port.manufacturer || "") === device.manufacturer);
+        if (matches.length === 1) output = matches[0];
+      }
+      if (output) {
+        midiOpening = device;
+        try {
+          await output.open();
+          if (rememberedMidiDevice === device) {
+            midiOutputId = output.id;
+            document.getElementById("midiOutput").value = output.id;
+            setMidiStatus(`Connected: ${output.name || "MIDI output"}.`);
+          }
+        } catch (error) {
+          console.error("MIDI output connection failed:", error);
+          setMidiStatus(`MIDI unavailable; retrying: ${error.message}`);
+        } finally {
+          if (midiOpening === device) midiOpening = null;
+        }
+      }
+      updateMidiIndicator();
+      if (!isMidiConnected() && rememberedMidiDevice === device) {
+        midiRetryTimer = setTimeout(reconnectMidiOutput, 3000);
+      }
     }
 
     async function connectMidi() {
@@ -995,20 +1068,46 @@
         return;
       }
       try {
-        midiAccess = await navigator.requestMIDIAccess();
+        if (!midiAccessRequest) midiAccessRequest = navigator.requestMIDIAccess();
+        midiAccess = await midiAccessRequest;
         midiAccess.onstatechange = refreshMidiOutputs;
         refreshMidiOutputs();
-        setMidiStatus("MIDI access enabled. Select an output; pair Bluetooth MIDI in MIDIWeb/iPadOS if it is not listed.");
+        await reconnectMidiOutput();
+        if (!rememberedMidiDevice) setMidiStatus("Select an output. Pair BLE devices in MIDIWeb/iPadOS.");
       } catch (error) {
+        midiAccessRequest = null;
         console.error("MIDI access failed:", error);
         setMidiStatus(`MIDI access failed: ${error.message}`);
       }
     }
 
-    function selectMidiOutput(id) {
+    async function restoreMidiConnection() {
+      if (!rememberedMidiDevice || !navigator.requestMIDIAccess || !navigator.permissions?.query) return;
+      try {
+        const permission = await navigator.permissions.query({ name: "midi", sysex: false });
+        if (permission.state === "granted") await connectMidi();
+      } catch (error) {
+        console.info("Automatic MIDI permission check unavailable; use Connect MIDI.", error);
+      }
+    }
+
+    async function selectMidiOutput(id) {
+      clearTimeout(midiRetryTimer);
       midiOutputId = id;
       const output = midiAccess?.outputs.get(id);
-      setMidiStatus(output ? `Selected: ${output.name || "MIDI output"}.` : "Select a MIDI output.");
+      rememberedMidiDevice = output ? {
+        id: output.id, name: output.name || "", manufacturer: output.manufacturer || ""
+      } : null;
+      try {
+        if (rememberedMidiDevice) localStorage.setItem(MIDI_DEVICE_KEY, JSON.stringify(rememberedMidiDevice));
+        else localStorage.removeItem(MIDI_DEVICE_KEY);
+      } catch (error) {
+        console.error("Could not save MIDI device preference:", error);
+        showToast("Could not remember the MIDI device on this browser.");
+      }
+      updateMidiIndicator();
+      if (output) await reconnectMidiOutput();
+      else setMidiStatus("Select a MIDI output.");
     }
 
     function updateMidiForm(song) {
@@ -1055,7 +1154,7 @@
     function sendSongMidi(song, tempoOnly = false) {
       const config = song.midi || {};
       const output = midiAccess?.outputs.get(midiOutputId);
-      if (!output || output.state !== "connected") {
+      if (!isMidiConnected()) {
         const message = `MIDI not sent for ${song.title}: connect and select an output.`;
         setMidiStatus(message);
         showToast(message);
@@ -1229,7 +1328,8 @@
                 )}</div>`
               : "";
           return `
-            <div class="rounded-xl border p-3 surface-subtle">
+            <div class="${isEditing ? "config-panel " : ""}rounded-xl border p-3 surface-subtle">
+              ${isEditing ? `<button type="button" class="panel-close" onclick="finishEditingCallSheetSection()" aria-label="Close section editor">&times;</button>` : ""}
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="min-w-0 flex-1">
                   <h3 class="text-sm font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400">
@@ -1301,8 +1401,9 @@
         .join("");
 
       document.getElementById("callSheetContainer").innerHTML = `
-        <div class="rounded-2xl border p-4 surface-card shadow-sm">
+        <div class="${isReordering ? "config-panel " : ""}rounded-2xl border p-4 surface-card shadow-sm">
           ${isReordering ? `
+            <button type="button" class="panel-close" onclick="toggleSectionReordering()" aria-label="Close section reordering">&times;</button>
             <p class="mb-3 text-sm text-muted-custom">Drag a handle onto another section, or use the arrows. Changes save automatically.</p>
             <div id="sectionReorderList" class="grid gap-2">
               ${song.sections.map((sec, index) => `
@@ -1413,25 +1514,6 @@
       renderBeatDots();
     }
 
-    function loadBpmToClick(bpm, meter) {
-      document.getElementById("bpmInput").value = bpm;
-      const sigSelect = document.getElementById("timeSigSelect");
-      if (meter.includes("6/8")) sigSelect.value = "6";
-      else if (meter.includes("12/8")) sigSelect.value = "12";
-      else if (meter.includes("3/4")) sigSelect.value = "3";
-      else sigSelect.value = "4";
-
-      document.getElementById("metronomeDrawer").classList.remove("hidden");
-      renderBeatDots();
-      if (metroPlaying) startMetronome();
-      showToast(`Click set to ${bpm} BPM (${meter})`);
-    }
-
-    function loadBpmToClickForSong(id) {
-      const song = state.songs.find((item) => item.id === id);
-      loadBpmToClick(song.bpm, song.meter);
-    }
-
     function toggleMetronomeDrawer() {
       const drawer = document.getElementById("metronomeDrawer");
       drawer.classList.toggle("hidden");
@@ -1474,8 +1556,10 @@
       settingsMenuOpen = false;
       songPickerOpen = false;
       activeTab = tabName;
-      document.getElementById(tabName === "callSheets" ? "callSheetControls" : "trackerControls")
-        .appendChild(document.getElementById("metronomeDrawer"));
+      if (tabName === "tracker") {
+        stopMetronome();
+        document.getElementById("metronomeDrawer").classList.add("hidden");
+      }
       syncHeaderVisibilityForTab(tabName);
       const mainContent = document.getElementById("mainContent");
       const trackerView = document.getElementById("trackerView");
@@ -1563,7 +1647,9 @@
     }
 
     applyStageMode();
+    document.getElementById("callSheetControls").appendChild(document.getElementById("metronomeDrawer"));
     renderBeatDots();
     switchTab("tracker");
     renderTrackerTable();
     renderCallSheetView();
+    void restoreMidiConnection();
