@@ -1116,13 +1116,9 @@
     }
 
     async function restoreMidiConnection() {
-      if (!rememberedMidiDevice || !navigator.requestMIDIAccess || !navigator.permissions?.query) return;
-      try {
-        const permission = await navigator.permissions.query({ name: "midi", sysex: false });
-        if (permission.state === "granted") await connectMidi();
-      } catch (error) {
-        console.info("Automatic MIDI permission check unavailable; use Connect MIDI.", error);
-      }
+      if (!rememberedMidiDevice) return;
+      setMidiStatus("Reconnecting saved MIDI output...");
+      await connectMidi();
     }
 
     async function selectMidiOutput(id) {
