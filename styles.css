@@ -132,9 +132,9 @@
       gap: 0.5rem;
     }
 
-    @media (min-width: 768px) {
+    @media (min-width: 640px) {
       .midi-columns {
-        grid-template-columns: 1fr 1fr 1.5fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr);
       }
     }
 
